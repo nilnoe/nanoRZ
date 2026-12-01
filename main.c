@@ -38,7 +38,9 @@ static inline void *scp(void *ptr) {
 }
 
 // static inline void rz_swapi(int *x, int *y) { int tmp = *x; *x = *y; *y = tmp; }
+static inline void rz_swapf(float *x, float *y) { float tmp = *x; *x = *y; *y = tmp; }
 static inline void rz_swapi2(Vec2i *v1, Vec2i *v2) { Vec2i tmp = *v1; *v1 = *v2; *v2 = tmp; }
+static inline void rz_swapi3(Vec3i *v1, Vec3i *v2) { Vec3i tmp = *v1; *v1 = *v2; *v2 = tmp; }
 
 [[nodiscard]] SDL_Window *rz_create_sdl_window() {
     const char *title    = "nanoRZ";
@@ -126,22 +128,80 @@ bool rz_draw_filled_triangle
     return true;
 }
 
+bool rz_draw_shaded_triangle
+(Application *app, Vec3i P0, Vec3i P1, Vec3i P2, Uint32 color) {
+    if (P1.y < P0.y) rz_swapi3(&P0, &P1);
+    if (P2.y < P1.y) rz_swapi3(&P2, &P1);
+    if (P1.y < P0.y) rz_swapi3(&P0, &P1); // bubble sort;
+
+    auto a02 = (P2.y != P0.y) ? (float)(P2.x - P0.x) / (P2.y - P0.y) : 0.0f;
+    auto h02 = (P2.y != P0.y) ? (float)(P2.h - P0.h) / (P2.y - P0.y) : 0.0f;
+
+    auto a01 = (P1.y != P0.y) ? (float)(P1.x - P0.x) / (P1.y - P0.y) : 0.0f;
+    auto h01 = (P1.y != P0.y) ? (float)(P1.h - P0.h) / (P1.y - P0.y) : 0.0f;
+
+    auto a12 = (P2.y != P1.y) ? (float)(P2.x - P1.x) / (P2.y - P1.y) : 0.0f;
+    auto h12 = (P2.y != P1.y) ? (float)(P2.h - P1.h) / (P2.y - P1.y) : 0.0f;
+
+    // x0t2 means The x-coordinate of point p0, interpolated along point p2; t means to;
+    float x0t2 = P0.x, x0t1 = P0.x, x1t2 = P1.x;
+    float h0t2 = P0.h, h0t1 = P0.h, h1t2 = P1.h; // h means half;
+
+    Uint8 raw_r = (color >>  0) & 0xFF,
+          raw_g = (color >>  8) & 0xFF,
+          raw_b = (color >> 16) & 0xFF,
+          raw_a = (color >> 24) & 0xFF;
+    for (int y = P0.y; y < P2.y; ++y) {
+        x0t2 += a02, h0t2 += h02;
+        if (y < P1.y) { x0t1 += a01, h0t1 += h01; }
+        else { x1t2 += a12, h1t2 += h12; }
+        float left_x, right_x, left_h, right_h;
+        if (y < P1.y) {
+            left_x = x0t2; left_h = h0t2;
+            right_x = x0t1; right_h = h0t1;
+        } else {
+            left_x = x0t2; left_h = h0t2;
+            right_x = x1t2; right_h = h1t2;
+        }
+        if (left_x > right_x) {
+            rz_swapf(&left_x, &right_x);
+            rz_swapf(&left_h, &right_h);
+        }
+        float  h = left_h;
+        float dh = ((int)left_x != (int)right_x) ? (right_h - left_h) / (right_x - left_x) : 0.0f;
+        for (int x = left_x; x < right_x; ++x) {
+            Uint32 mix_color = ((Uint8)(raw_r * h) <<  0)
+                             | ((Uint8)(raw_g * h) <<  8)
+                             | ((Uint8)(raw_b * h) << 16)
+                             | ((Uint8) raw_a      << 24);
+            rz_draw_point(app, (Vec2i){.x = x, .y = y}, mix_color);
+            h += dh;
+        }
+    }
+    return true;
+}
+
 void foo(Application *app) {
-    // rz_draw_wireframe_triangle(app,
+    // rz_draw_filled_triangle(app,
     //         (Vec2i){.x = 800, .y = 50},
     //         (Vec2i){.x = 400, .y = 800},
-    //         (Vec2i){.x = 1200, .y = 800},
+    //         (Vec2i){.x = 1200, .y = 1000},
     //         0xFF00FFFF);
-    rz_draw_filled_triangle(app,
-            (Vec2i){.x = 800, .y = 50},
-            (Vec2i){.x = 400, .y = 800},
-            (Vec2i){.x = 1200, .y = 1000},
+    rz_draw_shaded_triangle(app,
+            (Vec3i){.x = 800, .y = 50, .h = 0.2f},
+            (Vec3i){.x = 400, .y = 800, .h = 0.6f},
+            (Vec3i){.x = 1200, .y = 1000, .h = 0.4f},
+            0xFF00FF00);
+    rz_draw_shaded_triangle(app,
+            (Vec3i){.x = 800, .y = 50, .h = 0.7f},
+            (Vec3i){.x = 700, .y = 600, .h = 0.8f},
+            (Vec3i){.x = 50, .y = 300, .h = 0.9f},
             0xFF00FFFF);
-    rz_draw_filled_triangle(app,
-            (Vec2i){.x = 800, .y = 50},
-            (Vec2i){.x = 700, .y = 600},
-            (Vec2i){.x = 50, .y = 300},
-            0xFF0000FF);
+    // rz_draw_filled_triangle(app,
+    //         (Vec2i){.x = 800, .y = 50},
+    //         (Vec2i){.x = 700, .y = 600},
+    //         (Vec2i){.x = 50, .y = 300},
+    //         0xFF0000FF);
 }
 
 SDL_AppResult SDL_AppInit

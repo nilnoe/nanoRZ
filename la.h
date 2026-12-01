@@ -6,6 +6,7 @@
 
 typedef struct { union { struct { float x, y, z; }; struct { float r, g, b; }; }; } Vec3f;
 typedef struct {int x, y;} Vec2i;
+typedef struct {int x, y; float h;} Vec3i; //h means half;
 
 static inline Vec3f la_vec3f_add(Vec3f a, Vec3f b) {
     return (Vec3f) { .x = a.x + b.x, .y = a.y + b.y, .z = a.z + b.z };
