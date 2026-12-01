@@ -1,0 +1,200 @@
+// main.c -std=c23
+#include <math.h>
+#include <stdlib.h>
+#include <stdio.h>
+
+#include <SDL3/SDL.h>
+#define SDL_MAIN_USE_CALLBACKS 1
+#include <SDL3/SDL_main.h>
+
+#include "la.h"
+
+typedef struct {
+    SDL_Window *window;
+    SDL_Renderer *renderer;
+    SDL_Texture *texture;
+    int window_width;  // = 800 * 2
+    int window_height; // = 600 * 2
+    Uint32 *framebuffer;
+    bool dirty;
+} Application;
+
+static inline bool scc(bool code) {
+    //scc means sdl check code, remember only use in sdl functions, avoid redundancy;
+    if (!code) {
+        fprintf(stderr, "Error: %s\n", SDL_GetError());
+        return false;
+    }
+    return true;
+}
+
+static inline void *scp(void *ptr) {
+    //scp means sdl check ptr, remember only use in sdl functions;
+    if (!ptr) {
+        fprintf(stderr, "Error: %s\n", SDL_GetError());
+        return nullptr;
+    }
+    return ptr;
+}
+
+// static inline void rz_swapi(int *x, int *y) { int tmp = *x; *x = *y; *y = tmp; }
+static inline void rz_swapi2(Vec2i *v1, Vec2i *v2) { Vec2i tmp = *v1; *v1 = *v2; *v2 = tmp; }
+
+[[nodiscard]] SDL_Window *rz_create_sdl_window() {
+    const char *title    = "nanoRZ";
+    constexpr int width  = 800; constexpr int height = 600;
+    constexpr SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    SDL_Window *window   = scp(SDL_CreateWindow(title, width, height, flags));
+    return window;
+}
+
+bool rz_init_framebuffer(Application *app) {
+    if (!scc(SDL_GetWindowSizeInPixels(app->window, &app->window_width, &app->window_height))) { return false; }
+    Uint32 *buffer = calloc((size_t)app->window_width * app->window_height, sizeof(Uint32));
+    if (buffer) { app->framebuffer = buffer; } else { return false; }
+    for (int h = 0; h < app->window_height; ++h) {
+        for (int w = 0; w < app->window_width; ++w) {
+            app->framebuffer[w + h * app->window_width] = 0xFF928070;
+        }
+    } return true;
+}
+
+static inline bool rz_draw_point(Application *app, Vec2i P, Uint32 color) {
+    if (P.x < 0 || P.y < 0) return false;
+    if (P.x < app->window_width && P.y < app->window_height) {
+        app->framebuffer[P.x + P.y * app->window_width] = color;
+        return true;
+    }
+    return false;
+}
+
+bool rz_draw_line(Application *app, Vec2i P0, Vec2i P1, Uint32 color) {
+    if (abs(P1.y - P0.y) < abs(P1.x - P0.x)) {
+        if (P1.x < P0.x) { rz_swapi2(&P0, &P1); }
+        auto a = (float)(P1.y - P0.y) / (P1.x - P0.x);
+        float y = P0.y;
+        for (int x = P0.x; x < P1.x; ++x) {
+            rz_draw_point(app, (Vec2i){.x = x, .y = floorf(y)}, color);
+            y = y + a;
+        }
+    } else {
+        if (P1.y < P0.y) { rz_swapi2(&P0, &P1); }
+        auto a = (float)(P1.x - P0.x) / (P1.y - P0.y);
+        float x = P0.x;
+        for (int y = P0.y; y < P1.y; ++y) {
+            rz_draw_point(app, (Vec2i){.x = floorf(x), .y = y}, color);
+            x = x + a;
+        }
+    }
+    return true;
+}
+
+bool rz_draw_wireframe_triangle
+(Application *app, Vec2i P0, Vec2i P1, Vec2i P2, Uint32 color) {
+    rz_draw_line(app, P0, P1, color);
+    rz_draw_line(app, P1, P2, color);
+    rz_draw_line(app, P2, P0, color);
+    return true;
+}
+
+bool rz_draw_filled_triangle
+(Application *app, Vec2i P0, Vec2i P1, Vec2i P2, Uint32 color) {
+    if (P1.y < P0.y) rz_swapi2(&P0, &P1);
+    if (P2.y < P1.y) rz_swapi2(&P2, &P1);
+    if (P1.y < P0.y) rz_swapi2(&P0, &P1); // bubble sort;
+    auto a02 = (P2.y != P0.y) ? (float)(P2.x - P0.x) / (P2.y - P0.y) : 0.0f;
+    auto a01 = (P1.y != P0.y) ? (float)(P1.x - P0.x) / (P1.y - P0.y) : 0.0f;
+    auto a12 = (P2.y != P1.y) ? (float)(P2.x - P1.x) / (P2.y - P1.y) : 0.0f;
+    float x0t2 = P0.x, x0t1 = P0.x, x1t2 = P1.x;
+    // x0t2 means The x-coordinate of point p0, interpolated along point p2; t means to;
+    for (int y = P0.y; y < P1.y; ++y) {
+        if (P0.x < P1.x) {
+            rz_draw_line(app, (Vec2i){.x = x0t2, .y = y}, (Vec2i){.x = x0t1, .y = y}, color);
+        } else {
+            rz_draw_line(app, (Vec2i){.x = x0t1, .y = y}, (Vec2i){.x = x0t2, .y = y}, color);
+        }
+        x0t2 = x0t2 + a02, x0t1 = x0t1 + a01;
+    }
+    for (int y = P1.y; y < P2.y; ++y) {
+        if (x0t2 < x1t2) {
+            rz_draw_line(app, (Vec2i){.x = x1t2, .y = y}, (Vec2i){.x = x0t2, .y = y}, color);
+        } else {
+            rz_draw_line(app, (Vec2i){.x = x0t2, .y = y}, (Vec2i){.x = x1t2, .y = y}, color);
+        }
+        x0t2 = x0t2 + a02, x1t2 = x1t2 + a12;
+    }
+    return true;
+}
+
+void foo(Application *app) {
+    // rz_draw_wireframe_triangle(app,
+    //         (Vec2i){.x = 800, .y = 50},
+    //         (Vec2i){.x = 400, .y = 800},
+    //         (Vec2i){.x = 1200, .y = 800},
+    //         0xFF00FFFF);
+    rz_draw_filled_triangle(app,
+            (Vec2i){.x = 800, .y = 50},
+            (Vec2i){.x = 400, .y = 800},
+            (Vec2i){.x = 1200, .y = 1000},
+            0xFF00FFFF);
+    rz_draw_filled_triangle(app,
+            (Vec2i){.x = 800, .y = 50},
+            (Vec2i){.x = 700, .y = 600},
+            (Vec2i){.x = 50, .y = 300},
+            0xFF0000FF);
+}
+
+SDL_AppResult SDL_AppInit
+(void **appstate, [[maybe_unused]] int argc, [[maybe_unused]] char *argv[]) {
+    Application *app    = calloc(1, sizeof(*app));
+    *appstate           = app;
+    if (! app)                                              return SDL_APP_FAILURE;
+    if (! scc(      SDL_Init(SDL_INIT_VIDEO))) return SDL_APP_FAILURE;
+    if (!(app->window   = rz_create_sdl_window()))          return SDL_APP_FAILURE;
+    if (!(app->renderer = scp(SDL_CreateRenderer(app->window, nullptr)))) return SDL_APP_FAILURE;
+    if (! scc(      SDL_SetRenderVSync(app->renderer, 1))) { printf("vsync is not enabled\n"); }
+    if (! rz_init_framebuffer(app))                          return SDL_APP_FAILURE;
+    if (!(app->texture  = scp(SDL_CreateTexture(app->renderer,
+                        SDL_PIXELFORMAT_ABGR8888,
+                        SDL_TEXTUREACCESS_STREAMING,
+                        app->window_width, app->window_height)))) {
+          return SDL_APP_FAILURE;
+    }
+    //remember to turn off below in right time;
+    scc(SDL_SetTextureBlendMode(app->texture, SDL_BLENDMODE_NONE));
+    scc(SDL_SetRenderDrawColor(app->renderer, 255, 0, 0, 255));
+    app->dirty = true;
+    printf("Ok\n");
+    return SDL_APP_CONTINUE;
+}
+
+SDL_AppResult SDL_AppIterate(void *appstate) {
+    Application *app = appstate;
+    if (app->dirty) { // only one frame is rendered for now;
+        scc(SDL_RenderClear(app->renderer));
+        foo(app);
+        scc(SDL_UpdateTexture(app->texture, nullptr,
+                app->framebuffer, app->window_width * sizeof(Uint32)));
+        scc(SDL_RenderTexture(app->renderer, app->texture, nullptr, nullptr));
+        scc(SDL_RenderPresent(app->renderer));
+        app->dirty = false;
+    }
+    SDL_Delay(16);
+    return SDL_APP_CONTINUE;
+}
+
+SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
+    (void)appstate;
+    if (event->type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
+    return SDL_APP_CONTINUE;
+}
+
+void SDL_AppQuit(void *appstate, [[maybe_unused]] SDL_AppResult result) {
+    Application *app = appstate;
+    if (!app)          return;
+    if (app->framebuffer)   free(app->framebuffer);
+    if (app->texture)  SDL_DestroyTexture(app->texture);
+    if (app->renderer) SDL_DestroyRenderer(app->renderer);
+    if (app->window)   SDL_DestroyWindow(app->window);
+    free(app);
+}
