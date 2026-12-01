@@ -153,16 +153,17 @@ bool rz_draw_shaded_triangle
           raw_a = (color >> 24) & 0xFF;
     for (int y = P0.y; y < P2.y; ++y) {
         x0t2 += a02, h0t2 += h02;
-        if (y < P1.y) { x0t1 += a01, h0t1 += h01; }
-        else { x1t2 += a12, h1t2 += h12; }
         float left_x, right_x, left_h, right_h;
         if (y < P1.y) {
-            left_x = x0t2; left_h = h0t2;
-            right_x = x0t1; right_h = h0t1;
+            x0t1   +=  a01, h0t1   +=  h01;
+            left_x  = x0t2, left_h  = h0t2;
+            right_x = x0t1, right_h = h0t1;
         } else {
-            left_x = x0t2; left_h = h0t2;
-            right_x = x1t2; right_h = h1t2;
+            x1t2   +=  a12, h1t2   +=  h12;
+            left_x  = x0t2, left_h  = h0t2;
+            right_x = x1t2, right_h = h1t2;
         }
+
         if (left_x > right_x) {
             rz_swapf(&left_x, &right_x);
             rz_swapf(&left_h, &right_h);
