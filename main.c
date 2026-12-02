@@ -1,5 +1,6 @@
 // main.c -std=c23
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -10,9 +11,35 @@
 #include "la.h"
 
 typedef struct {
-    float x, y, z, w;
+    float x, y, z;
     Uint32 color;
 } Vertex;
+
+typedef struct {
+    float x, y;
+    float z_depth;
+    float inv_w; // inverse w;
+    float r_over_w;
+    float g_over_w;
+    float b_over_w;
+} RasterVertex;
+
+typedef struct {
+    Vertex *vertices;
+    size_t vertex_count;
+    Uint32 indices;
+    size_t index_count;
+} Mesh;
+
+typedef struct {
+    Mesh *mesh;
+    Mat4x4f model_to_world;
+} Object;
+
+typedef struct {
+    Object *objects;
+    size_t object_count;
+} Scene;
 
 typedef struct {
     Uint8 r, g, b, a;
@@ -205,8 +232,8 @@ Color rz_unwrap_color32(Uint32 color) {
     };
 }
 
-bool rz_draw_shaded_triangle2
-(Application *app, Vertex P0, Vertex P1, Vertex P2) {
+bool rz_draw_shaded_triangle_scanline
+(Application *app, /* RasterVertex */ Vertex P0, Vertex P1, Vertex P2) {
     // THIS FUCKING FUNCTION IS MAKING ME SO IRRITABLE !!!!!!!!!!!!!!!
     if (P1.y < P0.y) rz_swap_vertex(&P0, &P1);
     if (P2.y < P1.y) rz_swap_vertex(&P2, &P1);
@@ -265,10 +292,10 @@ bool rz_draw_shaded_triangle2
         float db = ((int)left_x != (int)right_x) ?
                    (right_b - left_b) / (right_x - left_x) : 0.0f;
         for (int x = left_x; x < right_x; ++x) {
-            Uint32 mix_color = ((Uint8)(r) <<  0)
-                             | ((Uint8)(g) <<  8)
-                             | ((Uint8)(b) << 16)
-                             | ((Uint8) 0xFF      << 24);
+            Uint32 mix_color = ((Uint8)r    <<  0)
+                             | ((Uint8)g    <<  8)
+                             | ((Uint8)b    << 16)
+                             | ((Uint8)0xFF << 24);
             rz_draw_point(app, (Vec2i){.x = x, .y = y}, mix_color);
             r += dr, g += dg, b += db;
         }
@@ -292,7 +319,7 @@ void foo(Application *app) {
     //         (Vec3i){.x = 700, .y = 600, .h = 0.8f},
     //         (Vec3i){.x = 50, .y = 300, .h = 0.9f},
     //         0xFF00FFFF);
-    rz_draw_shaded_triangle2(app,
+    rz_draw_shaded_triangle_scanline(app,
             (Vertex){.x = 800, .y = 50, .color = 0xFF0000FF},
             (Vertex){.x = 400, .y = 800, .color = 0xFF00FF00},
             (Vertex){.x = 1200, .y = 1000, .color = 0xFFFF0000});
