@@ -10,6 +10,15 @@
 #include "la.h"
 
 typedef struct {
+    float x, y, z, w;
+    Uint32 color;
+} Vertex;
+
+typedef struct {
+    Uint8 r, g, b, a;
+} Color;
+
+typedef struct {
     SDL_Window *window;
     SDL_Renderer *renderer;
     SDL_Texture *texture;
@@ -41,6 +50,7 @@ static inline void *scp(void *ptr) {
 static inline void rz_swapf(float *x, float *y) { float tmp = *x; *x = *y; *y = tmp; }
 static inline void rz_swapi2(Vec2i *v1, Vec2i *v2) { Vec2i tmp = *v1; *v1 = *v2; *v2 = tmp; }
 static inline void rz_swapi3(Vec3i *v1, Vec3i *v2) { Vec3i tmp = *v1; *v1 = *v2; *v2 = tmp; }
+static inline void rz_swap_vertex(Vertex *v1, Vertex *v2) { Vertex tmp = *v1; *v1 = *v2; *v2 = tmp; }
 
 [[nodiscard]] SDL_Window *rz_create_sdl_window() {
     const char *title    = "nanoRZ";
@@ -168,7 +178,8 @@ bool rz_draw_shaded_triangle
             rz_swapf(&left_h, &right_h);
         }
         float  h = left_h;
-        float dh = ((int)left_x != (int)right_x) ? (right_h - left_h) / (right_x - left_x) : 0.0f;
+        float dh = ((int)left_x != (int)right_x) ?
+                   (right_h - left_h) / (right_x - left_x) : 0.0f;
         for (int x = left_x; x < right_x; ++x) {
             Uint32 mix_color = ((Uint8)(raw_r * h) <<  0)
                              | ((Uint8)(raw_g * h) <<  8)
@@ -181,22 +192,110 @@ bool rz_draw_shaded_triangle
     return true;
 }
 
+float rz_compute_slope(float d1, float d2, float i1, float i2) {
+    return (i2 != i1) ? (d2 - d1) / (i2 - i1) : 0.0f;
+}
+
+Color rz_unwrap_color32(Uint32 color) {
+    return (Color) {
+        .r = (color >>  0) & 0xFF,
+        .g = (color >>  8) & 0xFF,
+        .b = (color >> 16) & 0xFF,
+        .a = (color >> 24) & 0xFF,
+    };
+}
+
+bool rz_draw_shaded_triangle2
+(Application *app, Vertex P0, Vertex P1, Vertex P2) {
+    // THIS FUCKING FUNCTION IS MAKING ME SO IRRITABLE !!!!!!!!!!!!!!!
+    if (P1.y < P0.y) rz_swap_vertex(&P0, &P1);
+    if (P2.y < P1.y) rz_swap_vertex(&P2, &P1);
+    if (P1.y < P0.y) rz_swap_vertex(&P0, &P1); // bubble sort;
+
+    Color P0_rawc = rz_unwrap_color32(P0.color); // P0 raw color;
+    Color P1_rawc = rz_unwrap_color32(P1.color);
+    Color P2_rawc = rz_unwrap_color32(P2.color);
+
+    float a02 = rz_compute_slope(P2.x, P0.x, P2.y, P0.y);
+    float a01 = rz_compute_slope(P0.x, P1.x, P0.y, P1.y);
+    float a12 = rz_compute_slope(P1.x, P2.x, P1.y, P2.y);
+
+    float c02r = rz_compute_slope(P0_rawc.r, P2_rawc.r, P0.y, P2.y);
+    float c02g = rz_compute_slope(P0_rawc.g, P2_rawc.g, P0.y, P2.y);
+    float c02b = rz_compute_slope(P0_rawc.b, P2_rawc.b, P0.y, P2.y);
+
+    float c01r = rz_compute_slope(P0_rawc.r, P1_rawc.r, P0.y, P1.y);
+    float c01g = rz_compute_slope(P0_rawc.g, P1_rawc.g, P0.y, P1.y);
+    float c01b = rz_compute_slope(P0_rawc.b, P1_rawc.b, P0.y, P1.y);
+
+    float c12r = rz_compute_slope(P2_rawc.r, P1_rawc.r, P2.y, P1.y);
+    float c12g = rz_compute_slope(P2_rawc.g, P1_rawc.g, P2.y, P1.y);
+    float c12b = rz_compute_slope(P2_rawc.b, P1_rawc.b, P2.y, P1.y);
+
+    // x0t2 means The x-coordinate of point p0, interpolated along point p2; t means to;
+    float x0t2 = P0.x, x0t1 = P0.x, x1t2 = P1.x;
+    float c0t2r = P0_rawc.r, c0t2g = P0_rawc.g, c0t2b = P0_rawc.b;
+    float c0t1r = P0_rawc.r, c0t1g = P0_rawc.g, c0t1b = P0_rawc.b;
+    float c1t2r = P1_rawc.r, c1t2g = P1_rawc.g, c1t2b = P1_rawc.b;
+
+    for (int y = P0.y; y < P2.y; ++y) {
+        x0t2 += a02;
+        c0t2r += c02r, c0t2g += c02g, c0t2b += c02b;
+        float left_x, right_x, left_r, right_r, left_g, right_g, left_b, right_b;
+        if (y < P1.y) {
+            x0t1   +=  a01, c0t1r += c01r, c0t1g += c01g, c0t1b += c01b;
+            right_x = x0t1, right_r = c0t1r, right_g = c0t1g, right_b = c0t1b;
+        } else {
+            x1t2   +=  a12, c1t2r += c12r, c1t2g += c12g, c1t2b += c12b;
+            right_x = x1t2, right_r = c1t2r, right_g = c1t2g, right_b = c1t2b;
+        }
+        left_x  = x0t2, left_r = c0t2r, left_g = c0t2g, left_b = c0t2b;
+
+        if (left_x > right_x) {
+            rz_swapf(&left_x, &right_x);
+            rz_swapf(&left_r, &right_r);
+            rz_swapf(&left_g, &right_g);
+            rz_swapf(&left_b, &right_b);
+        }
+        float  r = left_r, g = left_g, b = left_b;
+        float dr = ((int)left_x != (int)right_x) ?
+                   (right_r - left_r) / (right_x - left_x) : 0.0f;
+        float dg = ((int)left_x != (int)right_x) ?
+                   (right_g - left_g) / (right_x - left_x) : 0.0f;
+        float db = ((int)left_x != (int)right_x) ?
+                   (right_b - left_b) / (right_x - left_x) : 0.0f;
+        for (int x = left_x; x < right_x; ++x) {
+            Uint32 mix_color = ((Uint8)(r) <<  0)
+                             | ((Uint8)(g) <<  8)
+                             | ((Uint8)(b) << 16)
+                             | ((Uint8) 0xFF      << 24);
+            rz_draw_point(app, (Vec2i){.x = x, .y = y}, mix_color);
+            r += dr, g += dg, b += db;
+        }
+    }
+    return true;
+}
+
 void foo(Application *app) {
     // rz_draw_filled_triangle(app,
     //         (Vec2i){.x = 800, .y = 50},
     //         (Vec2i){.x = 400, .y = 800},
     //         (Vec2i){.x = 1200, .y = 1000},
     //         0xFF00FFFF);
-    rz_draw_shaded_triangle(app,
-            (Vec3i){.x = 800, .y = 50, .h = 0.2f},
-            (Vec3i){.x = 400, .y = 800, .h = 0.6f},
-            (Vec3i){.x = 1200, .y = 1000, .h = 0.4f},
-            0xFF00FF00);
-    rz_draw_shaded_triangle(app,
-            (Vec3i){.x = 800, .y = 50, .h = 0.7f},
-            (Vec3i){.x = 700, .y = 600, .h = 0.8f},
-            (Vec3i){.x = 50, .y = 300, .h = 0.9f},
-            0xFF00FFFF);
+    // rz_draw_shaded_triangle(app,
+    //         (Vec3i){.x = 800, .y = 50, .h = 0.2f},
+    //         (Vec3i){.x = 400, .y = 800, .h = 0.6f},
+    //         (Vec3i){.x = 1200, .y = 1000, .h = 0.4f},
+    //         0xFF00FF00);
+    // rz_draw_shaded_triangle(app,
+    //         (Vec3i){.x = 800, .y = 50, .h = 0.7f},
+    //         (Vec3i){.x = 700, .y = 600, .h = 0.8f},
+    //         (Vec3i){.x = 50, .y = 300, .h = 0.9f},
+    //         0xFF00FFFF);
+    rz_draw_shaded_triangle2(app,
+            (Vertex){.x = 800, .y = 50, .color = 0xFF0000FF},
+            (Vertex){.x = 400, .y = 800, .color = 0xFF00FF00},
+            (Vertex){.x = 1200, .y = 1000, .color = 0xFFFF0000});
     // rz_draw_filled_triangle(app,
     //         (Vec2i){.x = 800, .y = 50},
     //         (Vec2i){.x = 700, .y = 600},
