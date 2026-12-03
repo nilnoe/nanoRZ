@@ -27,7 +27,7 @@ typedef struct {
 typedef struct {
     Vertex *vertices;
     size_t vertex_count;
-    Uint32 indices;
+    Uint32 *indices;
     size_t index_count;
 } Mesh;
 
@@ -52,8 +52,48 @@ typedef struct {
     int window_width;  // = 800 * 2
     int window_height; // = 600 * 2
     Uint32 *framebuffer;
+    Scene scene;
     bool dirty;
 } Application;
+
+Scene rz_init_scene(void) {
+    Vertex *vertices = calloc(8, sizeof(*vertices));
+    vertices[0] = (Vertex){ .x = -1.0f, .y =  1.0f, .z =  1.0f, .color = 0xFF0000FF };
+    vertices[1] = (Vertex){ .x =  1.0f, .y =  1.0f, .z =  1.0f, .color = 0xFF00FF00 };
+    vertices[2] = (Vertex){ .x =  1.0f, .y = -1.0f, .z =  1.0f, .color = 0xFFFF0000 };
+    vertices[3] = (Vertex){ .x = -1.0f, .y = -1.0f, .z =  1.0f, .color = 0xFFFFFF00 };
+    vertices[4] = (Vertex){ .x = -1.0f, .y =  1.0f, .z = -1.0f, .color = 0xFF00FFFF };
+    vertices[5] = (Vertex){ .x =  1.0f, .y =  1.0f, .z = -1.0f, .color = 0xFFFF00FF };
+    vertices[6] = (Vertex){ .x =  1.0f, .y = -1.0f, .z = -1.0f, .color = 0xFFFFFFFF };
+    vertices[7] = (Vertex){ .x = -1.0f, .y = -1.0f, .z = -1.0f, .color = 0xFF808080 };
+    Uint32 *indices = calloc(36, sizeof(*indices));
+    Uint32 cubeIndices[36] = {
+        0, 1, 2,  0,  2,  3,
+        5, 4, 7,  5, 7, 6,
+        4, 0, 3,  4, 3, 7,
+        1, 5, 6,  1, 6, 2,
+        4, 5, 1,  4, 1, 0,
+        3, 2, 6,  3, 6, 7,
+    };
+    memcpy(indices, cubeIndices, sizeof(cubeIndices));
+    Mesh *mesh = calloc(1, sizeof(*mesh));
+    mesh[0] = (Mesh){
+        .vertices = vertices,
+        .indices  = indices,
+        .vertex_count = 8,
+        .index_count  = 36
+    };
+    Object *objects = calloc(1, sizeof(*objects));
+    Mat4x4f mat = {
+        .columns[0] = (Vec4f){ 1.0f, 0.0f, 0.0f, 0.0f },
+        .columns[1] = (Vec4f){ 0.0f, 1.0f, 0.0f, 0.0f },
+        .columns[2] = (Vec4f){ 0.0f, 0.0f, 1.0f, 0.0f },
+        .columns[3] = (Vec4f){ 0.0f, 0.0f, 5.0f, 1.0f },
+    };
+    objects[0] = (Object){ .mesh = mesh, .model_to_world = mat};
+    Scene scene = { .objects = objects, .object_count = 1};
+    return scene;
+}
 
 static inline bool scc(bool code) {
     //scc means sdl check code, remember only use in sdl functions, avoid redundancy;
