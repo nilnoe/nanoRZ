@@ -61,6 +61,7 @@ typedef struct {
     int window_width;  // = 800 * 2
     int window_height; // = 600 * 2
     Uint32 *framebuffer;
+    float *depthbuffer;
     Camera camera;
     Scene scene;
     bool dirty;
@@ -123,36 +124,49 @@ Scene rz_init_scene(Application *app) {
     return scene;
 }
 
-bool rz_transform_vertex(Application *app, Vertex v, RasterVertex *result) {
-    Mat4x4f model_to_world = app->scene.objects->model_to_world;
-    Camera cam = app->camera;
-    Vec3f forward = la_vec3f_normalize(la_vec3f_sub(cam.look_at, cam.position));
-    Vec3f right   = la_vec3f_normalize(la_vec3f_cross(forward, cam.up));
+Mat4x4f rz_compute_view_matrix(Camera camera) {
+    Vec3f forward = la_vec3f_normalize(la_vec3f_sub(camera.look_at, camera.position));
+    Vec3f right   = la_vec3f_normalize(la_vec3f_cross(forward, camera.up));
     Vec3f up = la_vec3f_cross(right, forward);
     Mat4x4f w2c = la_mat4x4f_identity();
     w2c.columns[0] = (Vec4f){ .x = up.x, .y = right.x, .z = forward.x, .w = 0.0f };
     w2c.columns[1] = (Vec4f){ .x = up.y, .y = right.y, .z = forward.y, .w = 0.0f };
     w2c.columns[2] = (Vec4f){ .x = up.z, .y = right.z, .z = forward.z, .w = 0.0f };
-    Vec3f neg_pos = la_vec3f_scale(cam.position, -1.0f);
+    Vec3f neg_pos = la_vec3f_scale(camera.position, -1.0f);
     w2c.columns[3] = (Vec4f){
         .x = la_vec3f_dot(up, neg_pos),
         .y = la_vec3f_dot(right,    neg_pos),
         .z = la_vec3f_dot(forward,   neg_pos),
         .w = 1.0f,
     };
-    float aspect = (float)app->window_width / app->window_height;
-    float f = 1.0f / tanf(cam.fov * 0.5f);
+    return w2c;
+}
+
+Mat4x4f rz_compute_projection_matrix(Camera camera, float aspect) {
+    float f = 1.0f / tanf(camera.fov * 0.5f);
     Mat4x4f proj = {
         .columns[0].x = f / aspect,
         .columns[1].y = f,
-        .columns[2].z = cam.far / (cam.near - cam.far),
+        .columns[2].z = camera.far / (camera.near - camera.far),
         .columns[2].w = 1.0f,
-        .columns[3].z = (cam.near * cam.far) / (cam.near - cam.far),
+        .columns[3].z = (camera.near * camera.far) / (camera.near - camera.far),
     };
+    return proj;
+}
+
+Mat4x4f rz_compute_mvp_matrix(Application *app) {
+    Mat4x4f m2w = app->scene.objects->model_to_world;
+    Mat4x4f w2c = rz_compute_view_matrix(app->camera);
+    float aspect = (float)app->window_width / app->window_height;
+    Mat4x4f proj = rz_compute_projection_matrix(app->camera, aspect);
+    Mat4x4f mv = la_mat4x4f_mul(w2c, m2w);
+    Mat4x4f mvp = la_mat4x4f_mul(proj, mv);
+    return mvp;
+}
+
+bool rz_transform_vertex(Application *app, Vertex v, Mat4x4f mvp, RasterVertex *result) {
     Vec4f p     = { .x = v.x, .y = v.y, .z = v.z, .w = 1.0f };
-    Vec4f world = la_mat4x4f_mul_vec4f(model_to_world, p);
-    Vec4f eye   = la_mat4x4f_mul_vec4f(w2c, world);
-    Vec4f clip  = la_mat4x4f_mul_vec4f(proj, eye);
+    Vec4f clip = la_mat4x4f_mul_vec4f(mvp, p);
     if (clip.w <= 0.0f) return false;
     float inv_w = 1.0f / clip.w;
     float ndc_x = clip.x * inv_w;
@@ -169,6 +183,11 @@ bool rz_transform_vertex(Application *app, Vertex v, RasterVertex *result) {
     result->g_over_w = c.g * inv_w;
     result->b_over_w = c.b * inv_w;
     return true;
+}
+
+void uname_func(Application *app) {
+    Mat4x4f mvp = rz_compute_mvp_matrix(app);
+    (void)mvp;
 }
 
 static inline bool scc(bool code) {
@@ -192,7 +211,7 @@ static inline void *scp(void *ptr) {
 // static inline void rz_swapi(int *x, int *y) { int tmp = *x; *x = *y; *y = tmp; }
 static inline void rz_swapf(float *x, float *y) { float tmp = *x; *x = *y; *y = tmp; }
 static inline void rz_swapi2(Vec2i *v1, Vec2i *v2) { Vec2i tmp = *v1; *v1 = *v2; *v2 = tmp; }
-static inline void rz_swapi3(Vec3i *v1, Vec3i *v2) { Vec3i tmp = *v1; *v1 = *v2; *v2 = tmp; }
+// static inline void rz_swapi3(Vec3i *v1, Vec3i *v2) { Vec3i tmp = *v1; *v1 = *v2; *v2 = tmp; }
 static inline void rz_swap_vertex(Vertex *v1, Vertex *v2) { Vertex tmp = *v1; *v1 = *v2; *v2 = tmp; }
 
 [[nodiscard]] SDL_Window *rz_create_sdl_window() {
@@ -210,6 +229,16 @@ bool rz_init_framebuffer(Application *app) {
     for (int h = 0; h < app->window_height; ++h) {
         for (int w = 0; w < app->window_width; ++w) {
             app->framebuffer[w + h * app->window_width] = 0xFF928070;
+        }
+    } return true;
+}
+
+bool rz_init_depthbuffer(Application *app) {
+    float *buffer = calloc((size_t)app->window_width * app->window_height, sizeof(Uint32));
+    if (buffer) { app->depthbuffer = buffer; } else { return false; }
+    for (int h = 0; h < app->window_height; ++h) {
+        for (int w = 0; w < app->window_width; ++w) {
+            app->depthbuffer[w + h * app->window_width] = INFINITY;
         }
     } return true;
 }
@@ -244,100 +273,12 @@ bool rz_draw_line(Application *app, Vec2i P0, Vec2i P1, Uint32 color) {
     return true;
 }
 
-bool rz_draw_wireframe_triangle
-(Application *app, Vec2i P0, Vec2i P1, Vec2i P2, Uint32 color) {
-    rz_draw_line(app, P0, P1, color);
-    rz_draw_line(app, P1, P2, color);
-    rz_draw_line(app, P2, P0, color);
-    return true;
-}
-
-bool rz_draw_filled_triangle
-(Application *app, Vec2i P0, Vec2i P1, Vec2i P2, Uint32 color) {
-    if (P1.y < P0.y) rz_swapi2(&P0, &P1);
-    if (P2.y < P1.y) rz_swapi2(&P2, &P1);
-    if (P1.y < P0.y) rz_swapi2(&P0, &P1); // bubble sort;
-    auto a02 = (P2.y != P0.y) ? (float)(P2.x - P0.x) / (P2.y - P0.y) : 0.0f;
-    auto a01 = (P1.y != P0.y) ? (float)(P1.x - P0.x) / (P1.y - P0.y) : 0.0f;
-    auto a12 = (P2.y != P1.y) ? (float)(P2.x - P1.x) / (P2.y - P1.y) : 0.0f;
-    float x0t2 = P0.x, x0t1 = P0.x, x1t2 = P1.x;
-    // x0t2 means The x-coordinate of point p0, interpolated along point p2; t means to;
-    for (int y = P0.y; y < P1.y; ++y) {
-        if (P0.x < P1.x) {
-            rz_draw_line(app, (Vec2i){.x = x0t2, .y = y}, (Vec2i){.x = x0t1, .y = y}, color);
-        } else {
-            rz_draw_line(app, (Vec2i){.x = x0t1, .y = y}, (Vec2i){.x = x0t2, .y = y}, color);
-        }
-        x0t2 = x0t2 + a02, x0t1 = x0t1 + a01;
-    }
-    for (int y = P1.y; y < P2.y; ++y) {
-        if (x0t2 < x1t2) {
-            rz_draw_line(app, (Vec2i){.x = x1t2, .y = y}, (Vec2i){.x = x0t2, .y = y}, color);
-        } else {
-            rz_draw_line(app, (Vec2i){.x = x0t2, .y = y}, (Vec2i){.x = x1t2, .y = y}, color);
-        }
-        x0t2 = x0t2 + a02, x1t2 = x1t2 + a12;
-    }
-    return true;
-}
-
-bool rz_draw_shaded_triangle
-(Application *app, Vec3i P0, Vec3i P1, Vec3i P2, Uint32 color) {
-    if (P1.y < P0.y) rz_swapi3(&P0, &P1);
-    if (P2.y < P1.y) rz_swapi3(&P2, &P1);
-    if (P1.y < P0.y) rz_swapi3(&P0, &P1); // bubble sort;
-
-    auto a02 = (P2.y != P0.y) ? (float)(P2.x - P0.x) / (P2.y - P0.y) : 0.0f;
-    auto h02 = (P2.y != P0.y) ? (float)(P2.h - P0.h) / (P2.y - P0.y) : 0.0f;
-
-    auto a01 = (P1.y != P0.y) ? (float)(P1.x - P0.x) / (P1.y - P0.y) : 0.0f;
-    auto h01 = (P1.y != P0.y) ? (float)(P1.h - P0.h) / (P1.y - P0.y) : 0.0f;
-
-    auto a12 = (P2.y != P1.y) ? (float)(P2.x - P1.x) / (P2.y - P1.y) : 0.0f;
-    auto h12 = (P2.y != P1.y) ? (float)(P2.h - P1.h) / (P2.y - P1.y) : 0.0f;
-
-    // x0t2 means The x-coordinate of point p0, interpolated along point p2; t means to;
-    float x0t2 = P0.x, x0t1 = P0.x, x1t2 = P1.x;
-    float h0t2 = P0.h, h0t1 = P0.h, h1t2 = P1.h; // h means half;
-
-    Uint8 raw_r = (color >>  0) & 0xFF,
-          raw_g = (color >>  8) & 0xFF,
-          raw_b = (color >> 16) & 0xFF,
-          raw_a = (color >> 24) & 0xFF;
-    for (int y = P0.y; y < P2.y; ++y) {
-        x0t2 += a02, h0t2 += h02;
-        float left_x, right_x, left_h, right_h;
-        if (y < P1.y) {
-            x0t1   +=  a01, h0t1   +=  h01;
-            right_x = x0t1, right_h = h0t1;
-        } else {
-            x1t2   +=  a12, h1t2   +=  h12;
-            right_x = x1t2, right_h = h1t2;
-        }
-        left_x  = x0t2, left_h  = h0t2;
-
-        if (left_x > right_x) {
-            rz_swapf(&left_x, &right_x);
-            rz_swapf(&left_h, &right_h);
-        }
-        float  h = left_h;
-        float dh = ((int)left_x != (int)right_x) ?
-                   (right_h - left_h) / (right_x - left_x) : 0.0f;
-        for (int x = left_x; x < right_x; ++x) {
-            Uint32 mix_color = ((Uint8)(raw_r * h) <<  0)
-                             | ((Uint8)(raw_g * h) <<  8)
-                             | ((Uint8)(raw_b * h) << 16)
-                             | ((Uint8) raw_a      << 24);
-            rz_draw_point(app, (Vec2i){.x = x, .y = y}, mix_color);
-            h += dh;
-        }
-    }
-    return true;
-}
-
 float rz_compute_slope(float d1, float d2, float i1, float i2) {
     return (i2 != i1) ? (d2 - d1) / (i2 - i1) : 0.0f;
 }
+
+bool rz_draw_triangle_barycentric
+(Application *app, RasterVertex v0, RasterVertex v1, RasterVertex v2);
 
 bool rz_draw_shaded_triangle_scanline
 (Application *app, /* RasterVertex */ Vertex P0, Vertex P1, Vertex P2) {
@@ -411,30 +352,10 @@ bool rz_draw_shaded_triangle_scanline
 }
 
 void foo(Application *app) {
-    // rz_draw_filled_triangle(app,
-    //         (Vec2i){.x = 800, .y = 50},
-    //         (Vec2i){.x = 400, .y = 800},
-    //         (Vec2i){.x = 1200, .y = 1000},
-    //         0xFF00FFFF);
-    // rz_draw_shaded_triangle(app,
-    //         (Vec3i){.x = 800, .y = 50, .h = 0.2f},
-    //         (Vec3i){.x = 400, .y = 800, .h = 0.6f},
-    //         (Vec3i){.x = 1200, .y = 1000, .h = 0.4f},
-    //         0xFF00FF00);
-    // rz_draw_shaded_triangle(app,
-    //         (Vec3i){.x = 800, .y = 50, .h = 0.7f},
-    //         (Vec3i){.x = 700, .y = 600, .h = 0.8f},
-    //         (Vec3i){.x = 50, .y = 300, .h = 0.9f},
-    //         0xFF00FFFF);
     rz_draw_shaded_triangle_scanline(app,
             (Vertex){.x = 800, .y = 50, .color = 0xFF0000FF},
             (Vertex){.x = 400, .y = 800, .color = 0xFF00FF00},
             (Vertex){.x = 1200, .y = 1000, .color = 0xFFFF0000});
-    // rz_draw_filled_triangle(app,
-    //         (Vec2i){.x = 800, .y = 50},
-    //         (Vec2i){.x = 700, .y = 600},
-    //         (Vec2i){.x = 50, .y = 300},
-    //         0xFF0000FF);
 }
 
 SDL_AppResult SDL_AppInit
@@ -447,6 +368,7 @@ SDL_AppResult SDL_AppInit
     if (!(app->renderer = scp(SDL_CreateRenderer(app->window, nullptr)))) return SDL_APP_FAILURE;
     if (! scc(      SDL_SetRenderVSync(app->renderer, 1))) { printf("vsync is not enabled\n"); }
     if (! rz_init_framebuffer(app))                          return SDL_APP_FAILURE;
+    if (! rz_init_depthbuffer(app))                          return SDL_APP_FAILURE;
     if (!(app->texture  = scp(SDL_CreateTexture(app->renderer,
                         SDL_PIXELFORMAT_ABGR8888,
                         SDL_TEXTUREACCESS_STREAMING,
@@ -486,6 +408,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
 void SDL_AppQuit(void *appstate, [[maybe_unused]] SDL_AppResult result) {
     Application *app = appstate;
     if (!app)          return;
+    if (app->depthbuffer)   free(app->depthbuffer);
     if (app->framebuffer)   free(app->framebuffer);
     if (app->texture)  SDL_DestroyTexture(app->texture);
     if (app->renderer) SDL_DestroyRenderer(app->renderer);
