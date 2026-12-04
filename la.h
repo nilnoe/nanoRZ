@@ -5,6 +5,7 @@
 #include <math.h>
 
 typedef struct {int x, y;} Vec2i;
+typedef struct {int x, y;} Vec2f;
 typedef struct {int x, y; float h;} Vec3i; // discarded; //h means half;
 
 static inline float la_deg_to_rad(float deg) {

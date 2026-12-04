@@ -11,6 +11,10 @@
 #include "la.h"
 
 typedef struct {
+    float a, b, c;
+} Barycentric;
+
+typedef struct {
     float x, y, z;
     Uint32 color;
 } Vertex;
@@ -76,6 +80,52 @@ Color rz_unwrap_color32(Uint32 color) {
     };
 }
 
+Uint32 rz_wrap_scolor(Color c) {
+    return 0xFF << 24 | c.b << 16 | c.g << 8 | c.r;
+}
+
+Uint32 rz_wrap_fcolor(float r, float g, float b) {
+    return 0xFF << 24 | (Uint8)b << 16 | (Uint8)g << 8 | (Uint8)r;
+}
+
+float rz_cross2(float ax, float ay, float bx, float by) {
+    return ax * by - ay * bx;
+}
+
+bool rz_compute_barycentric(
+    const RasterVertex *A, const RasterVertex *B,
+    const RasterVertex *C, float px, float py,
+    Barycentric *bc) {
+
+    float area = rz_cross2(B->x - A->x,B->y- A->y, C->x - A->x,C->y - A->y);
+    if (fabsf(area) < 1e-8f) { return false; }
+    bc->a = rz_cross2(B->x - px,B->y - py,C->x - px,C->y - py) / area;
+    bc->b = rz_cross2(C->x - px,C->y - py,A->x - px,A->y - py) / area;
+    bc->c = 1.0f - bc->a - bc->b;
+    return true;
+}
+
+Uint32 rz_interpolate_color
+(Uint32 color_a, Uint32 color_b, Uint32 color_c, Barycentric bc) {
+    float ar = (color_a >> 16) & 0xFF;
+    float ag = (color_a >>  8) & 0xFF;
+    float ab =  color_a        & 0xFF;
+
+    float br = (color_b >> 16) & 0xFF;
+    float bg = (color_b >>  8) & 0xFF;
+    float bb =  color_b        & 0xFF;
+
+    float cr = (color_c >> 16) & 0xFF;
+    float cg = (color_c >>  8) & 0xFF;
+    float cb =  color_c        & 0xFF;
+
+    Uint32 r = (Uint32)(bc.a * ar + bc.b * br + bc.c * cr);
+    Uint32 g = (Uint32)(bc.a * ag + bc.b * bg + bc.c * cg);
+    Uint32 b = (Uint32)(bc.a * ab + bc.b * bb + bc.c * cb);
+
+    return (r << 16) | (g << 8) | b;
+}
+
 Scene rz_init_scene(Application *app) {
     Vertex *vertices = calloc(8, sizeof(*vertices));
     vertices[0] = (Vertex){ .x = -1.0f, .y =  1.0f, .z =  1.0f, .color = 0xFF0000FF };
@@ -105,11 +155,17 @@ Scene rz_init_scene(Application *app) {
     };
     Object *objects = calloc(1, sizeof(*objects));
     Mat4x4f mat = {
-        .columns[0] = (Vec4f){ .x = 1.0f, .y = 0.0f, .z = 0.0f, .w = 0.0f },
-        .columns[1] = (Vec4f){ .x = 0.0f, .y = 1.0f, .z = 0.0f, .w = 0.0f },
-        .columns[2] = (Vec4f){ .x = 0.0f, .y = 0.0f, .z = 1.0f, .w = 0.0f },
-        .columns[3] = (Vec4f){ .x = 0.0f, .y = 0.0f, .z = 5.0f, .w = 1.0f },
+        .columns[0] = { .x =  0.8660254f, .y =  0.0f,       .z = -0.5f,      .w = 0.0f },
+        .columns[1] = { .x =  0.1710101f, .y =  0.9396926f, .z =  0.2961981f, .w = 0.0f },
+        .columns[2] = { .x =  0.4698463f, .y = -0.3420201f, .z =  0.8137977f, .w = 0.0f },
+        .columns[3] = { .x =  0.0f,       .y =  0.0f,       .z =  5.0f,      .w = 1.0f },
     };
+    // Mat4x4f mat = {
+    //     .columns[0] = (Vec4f){ .x = 1.0f, .y = 0.0f, .z = 0.0f, .w = 0.0f },
+    //     .columns[1] = (Vec4f){ .x = 0.0f, .y = 1.0f, .z = 0.0f, .w = 0.0f },
+    //     .columns[2] = (Vec4f){ .x = 0.0f, .y = 0.0f, .z = 1.0f, .w = 0.0f },
+    //     .columns[3] = (Vec4f){ .x = 0.0f, .y = 0.0f, .z = 5.0f, .w = 1.0f },
+    // };
     objects[0] = (Object){ .mesh = mesh, .model_to_world = mat};
     Scene scene = { .objects = objects, .object_count = 1};
     Camera camera = {
@@ -183,11 +239,6 @@ bool rz_transform_vertex(Application *app, Vertex v, Mat4x4f mvp, RasterVertex *
     result->g_over_w = c.g * inv_w;
     result->b_over_w = c.b * inv_w;
     return true;
-}
-
-void uname_func(Application *app) {
-    Mat4x4f mvp = rz_compute_mvp_matrix(app);
-    (void)mvp;
 }
 
 static inline bool scc(bool code) {
@@ -277,8 +328,53 @@ float rz_compute_slope(float d1, float d2, float i1, float i2) {
     return (i2 != i1) ? (d2 - d1) / (i2 - i1) : 0.0f;
 }
 
-bool rz_draw_triangle_barycentric
-(Application *app, RasterVertex v0, RasterVertex v1, RasterVertex v2);
+bool rz_draw_shaded_triangle_barycentric
+(Application *app, RasterVertex *A, RasterVertex *B, RasterVertex *C) {
+    int min_x = (int)floorf(fminf(A->x, fminf(B->x, C->x)));
+    int max_x = (int)ceilf (fmaxf(A->x, fmaxf(B->x, C->x)));
+    int min_y = (int)floorf(fminf(A->y, fminf(B->y, C->y)));
+    int max_y = (int)ceilf (fmaxf(A->y, fmaxf(B->y, C->y)));
+
+    min_x = SDL_max(min_x, 0);
+    max_x = SDL_min(max_x, app->window_width - 1);
+    min_y = SDL_max(min_y, 0);
+    max_y = SDL_min(max_y, app->window_height - 1);
+
+    for (int y = min_y; y <= max_y; ++y) {
+        for (int x = min_x; x <= max_x; ++x) {
+            Barycentric bc;
+            if (!rz_compute_barycentric(
+                        A, B, C,
+                        x + 0.5f,
+                        y + 0.5f,
+                        &bc)) {
+                return false;
+            }
+            if (bc.a < 0.0f || bc.b < 0.0f || bc.c < 0.0f) { continue; }
+            int index = y * app->window_width + x;
+            float z = bc.a * A->z_depth
+                    + bc.b * B->z_depth
+                    + bc.c * C->z_depth;
+            if (z >= app->depthbuffer[index]) { continue; }
+            app->depthbuffer[index] = z;
+            float inv_w = bc.a * A->inv_w
+                        + bc.b * B->inv_w
+                        + bc.c * C->inv_w;
+            float r = (bc.a * A->r_over_w
+                     + bc.b * B->r_over_w
+                     + bc.c * C->r_over_w) / inv_w;
+            float g = (bc.a * A->g_over_w
+                     + bc.b * B->g_over_w
+                     + bc.c * C->g_over_w) / inv_w;
+            float b = (bc.a * A->b_over_w
+                     + bc.b * B->b_over_w
+                     + bc.c * C->b_over_w) / inv_w;
+            Uint32 color = rz_wrap_fcolor(r, g, b);
+            app->framebuffer[y * app->window_width + x] = color;
+        }
+    }
+    return true;
+}
 
 bool rz_draw_shaded_triangle_scanline
 (Application *app, /* RasterVertex */ Vertex P0, Vertex P1, Vertex P2) {
@@ -352,10 +448,31 @@ bool rz_draw_shaded_triangle_scanline
 }
 
 void foo(Application *app) {
-    rz_draw_shaded_triangle_scanline(app,
-            (Vertex){.x = 800, .y = 50, .color = 0xFF0000FF},
-            (Vertex){.x = 400, .y = 800, .color = 0xFF00FF00},
-            (Vertex){.x = 1200, .y = 1000, .color = 0xFFFF0000});
+    size_t count = (size_t)app->window_width * app->window_height;
+    Mat4x4f mvp = rz_compute_mvp_matrix(app);
+    for (size_t i = 0; i < count; ++i) {
+        app->depthbuffer[i] = INFINITY;
+    }
+    Mesh *mesh = app->scene.objects[0].mesh;
+    for (size_t i = 0; i < mesh->index_count; i += 3) {
+        Vertex *v0 = &mesh->vertices[mesh->indices[i + 0]];
+        Vertex *v1 = &mesh->vertices[mesh->indices[i + 1]];
+        Vertex *v2 = &mesh->vertices[mesh->indices[i + 2]];
+
+        RasterVertex A, B, C;
+
+        rz_transform_vertex(app, *v0, mvp, &A);
+        rz_transform_vertex(app, *v1, mvp, &B);
+        rz_transform_vertex(app, *v2, mvp, &C);
+
+        rz_draw_shaded_triangle_barycentric(
+            app, &A, &B, &C
+        );
+    }
+    // rz_draw_shaded_triangle_scanline(app,
+    //         (Vertex){.x = 800, .y = 50, .color = 0xFF0000FF},
+    //         (Vertex){.x = 400, .y = 800, .color = 0xFF00FF00},
+    //         (Vertex){.x = 1200, .y = 1000, .color = 0xFFFF0000});
 }
 
 SDL_AppResult SDL_AppInit
