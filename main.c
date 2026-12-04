@@ -46,15 +46,34 @@ typedef struct {
 } Color;
 
 typedef struct {
+    Vec3f position;
+    Vec3f look_at;
+    Vec3f up;
+    float fov;
+    float near;
+    float far;
+} Camera;
+
+typedef struct {
     SDL_Window *window;
     SDL_Renderer *renderer;
     SDL_Texture *texture;
     int window_width;  // = 800 * 2
     int window_height; // = 600 * 2
     Uint32 *framebuffer;
+    Camera camera;
     Scene scene;
     bool dirty;
 } Application;
+
+Color rz_unwrap_color32(Uint32 color) {
+    return (Color) {
+        .r = (color >>  0) & 0xFF,
+        .g = (color >>  8) & 0xFF,
+        .b = (color >> 16) & 0xFF,
+        .a = (color >> 24) & 0xFF,
+    };
+}
 
 Scene rz_init_scene(void) {
     Vertex *vertices = calloc(8, sizeof(*vertices));
@@ -85,14 +104,70 @@ Scene rz_init_scene(void) {
     };
     Object *objects = calloc(1, sizeof(*objects));
     Mat4x4f mat = {
-        .columns[0] = (Vec4f){ 1.0f, 0.0f, 0.0f, 0.0f },
-        .columns[1] = (Vec4f){ 0.0f, 1.0f, 0.0f, 0.0f },
-        .columns[2] = (Vec4f){ 0.0f, 0.0f, 1.0f, 0.0f },
-        .columns[3] = (Vec4f){ 0.0f, 0.0f, 5.0f, 1.0f },
+        .columns[0] = (Vec4f){ .x = 1.0f, .y = 0.0f, .z = 0.0f, .w = 0.0f },
+        .columns[1] = (Vec4f){ .x = 0.0f, .y = 1.0f, .z = 0.0f, .w = 0.0f },
+        .columns[2] = (Vec4f){ .x = 0.0f, .y = 0.0f, .z = 1.0f, .w = 0.0f },
+        .columns[3] = (Vec4f){ .x = 0.0f, .y = 0.0f, .z = 5.0f, .w = 1.0f },
     };
     objects[0] = (Object){ .mesh = mesh, .model_to_world = mat};
     Scene scene = { .objects = objects, .object_count = 1};
+    Camera camera = {
+        .position = {0.0f, 0.0f, 0.0f},
+        .look_at  = {0.0f, 0.0f, 1.0f},
+        .up       = {0.0f, 1.0f, 0.0f},
+        .fov      = la_deg_to_rad(60.0f),
+        .near     = 0.1f,
+        .far      = 100.0f
+    };
     return scene;
+}
+
+bool rz_transform_vertex(Application *app, Vertex v, RasterVertex *result) {
+    Mat4x4f model_to_world = app->scene.objects->model_to_world;
+    Camera cam = app->camera;
+    Vec3f forward = la_vec3f_normalize(la_vec3f_sub(cam.look_at, cam.position));
+    Vec3f right   = la_vec3f_normalize(la_vec3f_cross(forward, cam.up));
+    Vec3f up = la_vec3f_cross(right, forward);
+    Mat4x4f w2c = la_mat4x4f_identity();
+    w2c.columns[0] = (Vec4f){ .x = up.x, .y = right.x, .z = forward.x, .w = 0.0f };
+    w2c.columns[1] = (Vec4f){ .x = up.y, .y = right.y, .z = forward.y, .w = 0.0f };
+    w2c.columns[2] = (Vec4f){ .x = up.z, .y = right.z, .z = forward.z, .w = 0.0f };
+    Vec3f neg_pos = la_vec3f_scale(cam.position, -1.0f);
+    w2c.columns[3] = (Vec4f){
+        .x = la_vec3f_dot(up, neg_pos),
+        .y = la_vec3f_dot(right,    neg_pos),
+        .z = la_vec3f_dot(forward,   neg_pos),
+        .w = 1.0f,
+    };
+    float aspect = (float)app->window_width / app->window_height;
+    float f = 1.0f / tanf(cam.fov * 0.5f);
+    Mat4x4f proj = {
+        .columns[0].x = f / aspect,
+        .columns[1].y = f,
+        .columns[2].z = cam.far / (cam.near - cam.far),
+        .columns[2].w = 1.0f,
+        .columns[3].z = (cam.near * cam.far) / (cam.near - cam.far),
+    };
+    Vec4f p     = { .x = v.x, .y = v.y, .z = v.z, .w = 1.0f };
+    Vec4f world = la_mat4x4f_mul_vec4f(model_to_world, p);
+    Vec4f eye   = la_mat4x4f_mul_vec4f(w2c, world);
+    Vec4f clip  = la_mat4x4f_mul_vec4f(proj, eye);
+    if (clip.w <= 0.0f) return false;
+    float inv_w = 1.0f / clip.w;
+    float ndc_x = clip.x * inv_w;
+    float ndc_y = clip.y * inv_w;
+    float ndc_z = clip.z * inv_w;
+    float w = (float)app->window_width;
+    float h = (float)app->window_height;
+    result->x = (ndc_x * 0.5f + 0.5f) * w;
+    result->y = (1.0f - (ndc_y * 0.5f + 0.5f)) * h;
+    result->z_depth  = ndc_z;
+    result->inv_w    = inv_w;
+    Color c = rz_unwrap_color32(v.color);
+    result->r_over_w = c.r * inv_w;
+    result->g_over_w = c.g * inv_w;
+    result->b_over_w = c.b * inv_w;
+    return true;
 }
 
 static inline bool scc(bool code) {
@@ -263,15 +338,6 @@ float rz_compute_slope(float d1, float d2, float i1, float i2) {
     return (i2 != i1) ? (d2 - d1) / (i2 - i1) : 0.0f;
 }
 
-Color rz_unwrap_color32(Uint32 color) {
-    return (Color) {
-        .r = (color >>  0) & 0xFF,
-        .g = (color >>  8) & 0xFF,
-        .b = (color >> 16) & 0xFF,
-        .a = (color >> 24) & 0xFF,
-    };
-}
-
 bool rz_draw_shaded_triangle_scanline
 (Application *app, /* RasterVertex */ Vertex P0, Vertex P1, Vertex P2) {
     // THIS FUCKING FUNCTION IS MAKING ME SO IRRITABLE !!!!!!!!!!!!!!!
@@ -386,6 +452,7 @@ SDL_AppResult SDL_AppInit
                         app->window_width, app->window_height)))) {
           return SDL_APP_FAILURE;
     }
+    app->scene = rz_init_scene();
     //remember to turn off below in right time;
     scc(SDL_SetTextureBlendMode(app->texture, SDL_BLENDMODE_NONE));
     scc(SDL_SetRenderDrawColor(app->renderer, 255, 0, 0, 255));
