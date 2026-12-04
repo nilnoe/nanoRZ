@@ -75,7 +75,7 @@ Color rz_unwrap_color32(Uint32 color) {
     };
 }
 
-Scene rz_init_scene(void) {
+Scene rz_init_scene(Application *app) {
     Vertex *vertices = calloc(8, sizeof(*vertices));
     vertices[0] = (Vertex){ .x = -1.0f, .y =  1.0f, .z =  1.0f, .color = 0xFF0000FF };
     vertices[1] = (Vertex){ .x =  1.0f, .y =  1.0f, .z =  1.0f, .color = 0xFF00FF00 };
@@ -112,13 +112,14 @@ Scene rz_init_scene(void) {
     objects[0] = (Object){ .mesh = mesh, .model_to_world = mat};
     Scene scene = { .objects = objects, .object_count = 1};
     Camera camera = {
-        .position = {0.0f, 0.0f, 0.0f},
-        .look_at  = {0.0f, 0.0f, 1.0f},
-        .up       = {0.0f, 1.0f, 0.0f},
+        .position = { .x = 0.0f, .y = 0.0f, .z = 0.0f},
+        .look_at  = { .x = 0.0f, .y = 0.0f, .z = 1.0f},
+        .up       = { .x = 0.0f, .y = 1.0f, .z = 0.0f},
         .fov      = la_deg_to_rad(60.0f),
         .near     = 0.1f,
         .far      = 100.0f
     };
+    app->camera = camera;
     return scene;
 }
 
@@ -452,7 +453,7 @@ SDL_AppResult SDL_AppInit
                         app->window_width, app->window_height)))) {
           return SDL_APP_FAILURE;
     }
-    app->scene = rz_init_scene();
+    app->scene = rz_init_scene(app);
     //remember to turn off below in right time;
     scc(SDL_SetTextureBlendMode(app->texture, SDL_BLENDMODE_NONE));
     scc(SDL_SetRenderDrawColor(app->renderer, 255, 0, 0, 255));

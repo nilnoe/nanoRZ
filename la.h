@@ -124,10 +124,10 @@ static inline Mat4x4f la_mat4x4f_identity(void) {
 }
 static inline Mat4x4f la_mat4x4f_transpose(Mat4x4f m) {
     Mat4x4f r;
-    r.columns[0] = (Vec4f){ m.columns[0].x, m.columns[1].x, m.columns[2].x, m.columns[3].x };
-    r.columns[1] = (Vec4f){ m.columns[0].y, m.columns[1].y, m.columns[2].y, m.columns[3].y };
-    r.columns[2] = (Vec4f){ m.columns[0].z, m.columns[1].z, m.columns[2].z, m.columns[3].z };
-    r.columns[3] = (Vec4f){ m.columns[0].w, m.columns[1].w, m.columns[2].w, m.columns[3].w };
+    r.columns[0] = (Vec4f){ .x = m.columns[0].x, .y = m.columns[1].x, .z = m.columns[2].x, .w = m.columns[3].x };
+    r.columns[1] = (Vec4f){ .x = m.columns[0].y, .y = m.columns[1].y, .z = m.columns[2].y, .w = m.columns[3].y };
+    r.columns[2] = (Vec4f){ .x = m.columns[0].z, .y = m.columns[1].z, .z = m.columns[2].z, .w = m.columns[3].z };
+    r.columns[3] = (Vec4f){ .x = m.columns[0].w, .y = m.columns[1].w, .z = m.columns[2].w, .w = m.columns[3].w };
     return r;
 }
 
