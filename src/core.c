@@ -1,96 +1,7 @@
-// main.c -std=c23
+// core.c -std=c23
 #include <math.h>
-#include <stddef.h>
-#include <stdlib.h>
-#include <stdio.h>
-
-#include <SDL3/SDL.h>
-#define SDL_MAIN_USE_CALLBACKS 1
-#include <SDL3/SDL_main.h>
-
 #include "la.h"
-
-typedef struct {
-    float a, b, c;
-} Barycentric;
-
-typedef struct {
-    float x, y, z;
-    Uint32 color;
-} Vertex;
-
-typedef struct {
-    float x, y;
-    float z_depth;
-    float inv_w; // inverse w;
-    float r_over_w;
-    float g_over_w;
-    float b_over_w;
-} RasterVertex;
-
-typedef struct {
-    Vertex *vertices;
-    size_t vertex_count;
-    Uint32 *indices;
-    size_t index_count;
-} Mesh;
-
-typedef struct {
-    Mesh *mesh;
-    Mat4x4f model_to_world;
-} Object;
-
-typedef struct {
-    Object *objects;
-    size_t object_count;
-} Scene;
-
-typedef struct {
-    Uint8 r, g, b, a;
-} Color;
-
-typedef struct {
-    Vec3f position;
-    Vec3f look_at;
-    Vec3f up;
-    float fov;
-    float near;
-    float far;
-} Camera;
-
-typedef struct {
-    SDL_Window *window;
-    SDL_Renderer *renderer;
-    SDL_Texture *texture;
-    int window_width;  // = 800 * 2
-    int window_height; // = 600 * 2
-    Uint32 *framebuffer;
-    float *depthbuffer;
-    Camera camera;
-    Scene scene;
-    bool dirty;
-} Application;
-
-Color rz_unwrap_color32(Uint32 color) {
-    return (Color) {
-        .r = (color >>  0) & 0xFF,
-        .g = (color >>  8) & 0xFF,
-        .b = (color >> 16) & 0xFF,
-        .a = (color >> 24) & 0xFF,
-    };
-}
-
-Uint32 rz_wrap_scolor(Color c) {
-    return 0xFF << 24 | c.b << 16 | c.g << 8 | c.r;
-}
-
-Uint32 rz_wrap_fcolor(float r, float g, float b) {
-    return 0xFF << 24 | (Uint8)b << 16 | (Uint8)g << 8 | (Uint8)r;
-}
-
-float rz_cross2(float ax, float ay, float bx, float by) {
-    return ax * by - ay * bx;
-}
+#include "core.h"
 
 bool rz_compute_barycentric(
     const RasterVertex *A, const RasterVertex *B,
@@ -103,27 +14,6 @@ bool rz_compute_barycentric(
     bc->b = rz_cross2(C->x - px,C->y - py,A->x - px,A->y - py) / area;
     bc->c = 1.0f - bc->a - bc->b;
     return true;
-}
-
-Uint32 rz_interpolate_color
-(Uint32 color_a, Uint32 color_b, Uint32 color_c, Barycentric bc) {
-    float ar = (color_a >> 16) & 0xFF;
-    float ag = (color_a >>  8) & 0xFF;
-    float ab =  color_a        & 0xFF;
-
-    float br = (color_b >> 16) & 0xFF;
-    float bg = (color_b >>  8) & 0xFF;
-    float bb =  color_b        & 0xFF;
-
-    float cr = (color_c >> 16) & 0xFF;
-    float cg = (color_c >>  8) & 0xFF;
-    float cb =  color_c        & 0xFF;
-
-    Uint32 r = (Uint32)(bc.a * ar + bc.b * br + bc.c * cr);
-    Uint32 g = (Uint32)(bc.a * ag + bc.b * bg + bc.c * cg);
-    Uint32 b = (Uint32)(bc.a * ab + bc.b * bb + bc.c * cb);
-
-    return (r << 16) | (g << 8) | b;
 }
 
 Scene rz_init_scene(Application *app) {
@@ -241,30 +131,6 @@ bool rz_transform_vertex(Application *app, Vertex v, Mat4x4f mvp, RasterVertex *
     return true;
 }
 
-static inline bool scc(bool code) {
-    //scc means sdl check code, remember only use in sdl functions, avoid redundancy;
-    if (!code) {
-        fprintf(stderr, "Error: %s\n", SDL_GetError());
-        return false;
-    }
-    return true;
-}
-
-static inline void *scp(void *ptr) {
-    //scp means sdl check ptr, remember only use in sdl functions;
-    if (!ptr) {
-        fprintf(stderr, "Error: %s\n", SDL_GetError());
-        return nullptr;
-    }
-    return ptr;
-}
-
-// static inline void rz_swapi(int *x, int *y) { int tmp = *x; *x = *y; *y = tmp; }
-static inline void rz_swapf(float *x, float *y) { float tmp = *x; *x = *y; *y = tmp; }
-static inline void rz_swapi2(Vec2i *v1, Vec2i *v2) { Vec2i tmp = *v1; *v1 = *v2; *v2 = tmp; }
-// static inline void rz_swapi3(Vec3i *v1, Vec3i *v2) { Vec3i tmp = *v1; *v1 = *v2; *v2 = tmp; }
-static inline void rz_swap_vertex(Vertex *v1, Vertex *v2) { Vertex tmp = *v1; *v1 = *v2; *v2 = tmp; }
-
 [[nodiscard]] SDL_Window *rz_create_sdl_window() {
     const char *title    = "nanoRZ";
     constexpr int width  = 800; constexpr int height = 600;
@@ -294,15 +160,6 @@ bool rz_init_depthbuffer(Application *app) {
     } return true;
 }
 
-static inline bool rz_draw_point(Application *app, Vec2i P, Uint32 color) {
-    if (P.x < 0 || P.y < 0) return false;
-    if (P.x < app->window_width && P.y < app->window_height) {
-        app->framebuffer[P.x + P.y * app->window_width] = color;
-        return true;
-    }
-    return false;
-}
-
 bool rz_draw_line(Application *app, Vec2i P0, Vec2i P1, Uint32 color) {
     if (abs(P1.y - P0.y) < abs(P1.x - P0.x)) {
         if (P1.x < P0.x) { rz_swapi2(&P0, &P1); }
@@ -322,10 +179,6 @@ bool rz_draw_line(Application *app, Vec2i P0, Vec2i P1, Uint32 color) {
         }
     }
     return true;
-}
-
-float rz_compute_slope(float d1, float d2, float i1, float i2) {
-    return (i2 != i1) ? (d2 - d1) / (i2 - i1) : 0.0f;
 }
 
 bool rz_draw_shaded_triangle_barycentric
@@ -469,66 +322,6 @@ void foo(Application *app) {
             app, &A, &B, &C
         );
     }
-    // rz_draw_shaded_triangle_scanline(app,
-    //         (Vertex){.x = 800, .y = 50, .color = 0xFF0000FF},
-    //         (Vertex){.x = 400, .y = 800, .color = 0xFF00FF00},
-    //         (Vertex){.x = 1200, .y = 1000, .color = 0xFFFF0000});
 }
 
-SDL_AppResult SDL_AppInit
-(void **appstate, [[maybe_unused]] int argc, [[maybe_unused]] char *argv[]) {
-    Application *app    = calloc(1, sizeof(*app));
-    *appstate           = app;
-    if (! app)                                              return SDL_APP_FAILURE;
-    if (! scc(      SDL_Init(SDL_INIT_VIDEO))) return SDL_APP_FAILURE;
-    if (!(app->window   = rz_create_sdl_window()))          return SDL_APP_FAILURE;
-    if (!(app->renderer = scp(SDL_CreateRenderer(app->window, nullptr)))) return SDL_APP_FAILURE;
-    if (! scc(      SDL_SetRenderVSync(app->renderer, 1))) { printf("vsync is not enabled\n"); }
-    if (! rz_init_framebuffer(app))                          return SDL_APP_FAILURE;
-    if (! rz_init_depthbuffer(app))                          return SDL_APP_FAILURE;
-    if (!(app->texture  = scp(SDL_CreateTexture(app->renderer,
-                        SDL_PIXELFORMAT_ABGR8888,
-                        SDL_TEXTUREACCESS_STREAMING,
-                        app->window_width, app->window_height)))) {
-          return SDL_APP_FAILURE;
-    }
-    app->scene = rz_init_scene(app);
-    //remember to turn off below in right time;
-    scc(SDL_SetTextureBlendMode(app->texture, SDL_BLENDMODE_NONE));
-    scc(SDL_SetRenderDrawColor(app->renderer, 255, 0, 0, 255));
-    app->dirty = true;
-    printf("Ok\n");
-    return SDL_APP_CONTINUE;
-}
 
-SDL_AppResult SDL_AppIterate(void *appstate) {
-    Application *app = appstate;
-    if (app->dirty) { // only one frame is rendered for now;
-        scc(SDL_RenderClear(app->renderer));
-        foo(app);
-        scc(SDL_UpdateTexture(app->texture, nullptr,
-                app->framebuffer, app->window_width * sizeof(Uint32)));
-        scc(SDL_RenderTexture(app->renderer, app->texture, nullptr, nullptr));
-        scc(SDL_RenderPresent(app->renderer));
-        app->dirty = false;
-    }
-    SDL_Delay(16);
-    return SDL_APP_CONTINUE;
-}
-
-SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
-    (void)appstate;
-    if (event->type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
-    return SDL_APP_CONTINUE;
-}
-
-void SDL_AppQuit(void *appstate, [[maybe_unused]] SDL_AppResult result) {
-    Application *app = appstate;
-    if (!app)          return;
-    if (app->depthbuffer)   free(app->depthbuffer);
-    if (app->framebuffer)   free(app->framebuffer);
-    if (app->texture)  SDL_DestroyTexture(app->texture);
-    if (app->renderer) SDL_DestroyRenderer(app->renderer);
-    if (app->window)   SDL_DestroyWindow(app->window);
-    free(app);
-}
